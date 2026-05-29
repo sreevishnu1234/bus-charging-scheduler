@@ -1,0 +1,5 @@
+streamlit>=1.35.0
+pandas>=2.0.0
+networkx>=3.0
+sortedcontainers>=2.4
+intervaltree>=3.1
