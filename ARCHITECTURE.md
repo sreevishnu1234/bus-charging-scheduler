@@ -175,22 +175,26 @@ not change that station's total wait — the sum is the same regardless of order
 True "minimize total network time" is a downstream problem: delaying a bus here
 means it arrives at its next station 25 minutes later, potentially hitting a jam.
 
-`rule_overall` uses the live `IntervalTree` to check this directly:
+`rule_overall` uses the live `IntervalTree` to check downstream congestion:
 
 ```python
 arrival_if_charged_now = current_time + charge_duration + travel_to_next_station
-arrival_if_delayed     = arrival_if_charged_now + charge_duration   # one slot later
+arrival_if_delayed     = arrival_if_charged_now + charge_duration
 
-busy_if_now     = len(charger_trees[next_station][arrival_if_charged_now])
-busy_if_delayed = len(charger_trees[next_station][arrival_if_delayed])
-
-cascade_risk = max(0, busy_if_delayed - busy_if_now)
+cascade_risk = max(0, len(tree[arrival_if_delayed]) - len(tree[arrival_if_now]))
 ```
 
-If delaying this bus makes its next stop busier, `cascade_risk > 0` and it gets
-priority — it needs to leave before the downstream jam forms. The IntervalTree
-holds all already-committed charging slots, so the check reflects real upcoming
-congestion, not a guess.
+**Known limitation:** With the current scenarios (2 charging stops per bus,
+220 km travel between stops = 220 min), all committed charging intervals in the
+IntervalTree end at or before `current_time + 25`. But `arrival_if_charged_now`
+is at least `current_time + 50` (25 charge + travel). So the tree always shows
+zero occupancy at future arrival times — `cascade_risk` is structurally 0 for
+this data.
+
+The rule activates naturally with denser networks: more stations, tighter battery
+range (forcing 3+ stops per bus), or multiple chargers per station (where delta
+can exceed 1). The architecture is correct; the current scenario data does not
+create the conditions it needs.
 
 ---
 
