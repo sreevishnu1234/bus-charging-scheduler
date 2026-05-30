@@ -21,15 +21,14 @@ score = w_individual × bus_accumulated_wait
 
 Higher score charges first.
 
-**Why discrete-event simulation:**
-- Hard rules (240 km range, 1 charger per station, route order) are enforced
-  structurally — a bus cannot be assigned a plan that violates them.
-- Soft rules (individual, operator, overall) are tunable without touching the
-  engine — just edit a JSON value.
-- The loop is ~60 lines of plain Python. Adding scale (more buses, stations,
-  routes) does not require a rewrite — O(n log n) in the number of events.
-- It mirrors how the real world works: buses arrive, wait if needed, charge,
-  move on. The model is easy to explain and defend.
+**Why discrete-event simulation and not alternatives:**
+
+| Alternative | Why it was ruled out |
+|---|---|
+| Greedy by arrival time | Pure FIFO — cannot weigh operator fairness or cascade risk at all |
+| Constraint programming (OR-Tools, Z3) | Overkill for 20 buses; hard to make weights tunable; adding a new rule means reformulating the entire model |
+| Linear programming | Soft rules become non-linear once queue dynamics enter — LP cannot capture "who is waiting when the charger frees" |
+| Discrete-event simulation | Any rule is just a function of state at dispatch time. Add a rule = append a callable. Engine stays ~60 lines regardless of how many rules exist. Scales to thousands of buses at O(n log n). Mirrors reality. |
 
 ---
 
@@ -195,6 +194,47 @@ The rule activates naturally with denser networks: more stations, tighter batter
 range (forcing 3+ stops per bus), or multiple chargers per station (where delta
 can exceed 1). The architecture is correct; the current scenario data does not
 create the conditions it needs.
+
+---
+
+## Bidirectional traffic on shared stations
+
+The route is stored as a `NetworkX DiGraph` with edges added in **both directions**
+for every segment:
+
+```python
+G.add_edge(seg["from"], seg["to"], distance_km=seg["distance_km"])
+G.add_edge(seg["to"],   seg["from"], distance_km=seg["distance_km"])
+```
+
+This means KB buses (Kochi→Bengaluru) can path-find just as BK buses can.
+`nx.shortest_path(G, "Kochi", "Bengaluru")` returns `[Kochi, D, C, B, A, Bengaluru]`
+and station assignment correctly gives KB buses stops in that order (e.g. D→B or C→A).
+All 5 scenarios with KB buses have been verified to produce sensible charging plans
+and arrival times.
+
+An undirected `nx.Graph` would behave identically here since distances are symmetric.
+The DiGraph was chosen because the route has conceptual direction and a directed
+model generalises better if one-way segments are added in future.
+
+---
+
+## Station assignment load spread (Scenario 5)
+
+Pre-assignment uses greedy load balancing across all valid 2-stop combinations.
+For Scenario 5 (worst-case, 20 buses):
+
+```
+BK buses: 5 × {A,C}  +  5 × {B,D}     — split evenly across both pairs
+KB buses: 5 × {C,A}  +  5 × {D,B}     — mirrored for return direction
+```
+
+A and D are never idle while B and C are overloaded. The assignment is
+pre-computed and not re-optimised after cascade delays — a deliberate trade-off
+for simplicity. If a bus accumulates wait at its first stop, its second-stop
+timing shifts, but the station choice does not change. This is documented and
+defensible: re-optimisation would require iterative simulation which adds
+significant complexity for marginal gain at 20 buses.
 
 ---
 
